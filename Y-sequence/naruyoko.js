@@ -84,7 +84,7 @@ function calcDiagonal(mountain) {
 	return diagonal.map((v, i) => {
 		const pw = diagonal.findLastIndex((x, j) => j < i && x < v);
 		let p = diagonalTree[i];
-		while (p > 0 && diagonal[p] >= diagonal[i]) p = diagonalTree[p];
+		while (p >= 0 && diagonal[p] >= diagonal[i]) p = diagonalTree[p];
 		return {
 		  value: v,
 		  position: i,
