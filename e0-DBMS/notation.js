@@ -33,8 +33,8 @@
 // column of the leg of the cell above. With rows below ω^ω this is the DBMS display.
 //
 // Row labels. A cell whose row is not the next one is written "r:v", r being its row counted from 0 at the column's
-// first cell: (1,,1) = (1,ω:1). Above the finite rows only the cells where the leg column changes and the top cell are
-// written; the others are 1 + the leg column's value at the same row. So 1,4,22,178 = (0)(1,ω^ω:1)(2,1,ω^ω·2:1)
+// first cell: (1,,1) = (1,ω:1). Above the finite rows, a run of cells hanging from one leg column is written by its
+// last cell only; the others are 1 + the leg column's value at the same row. So 1,4,22,178 = (0)(1,ω^ω:1)(2,1,ω^ω·2:1)
 // (3,2,1,ω^ω·3:1), where the full matrix lists 22 cells in its last column.
 
 const e0DBMS = (() => {
@@ -299,7 +299,9 @@ function matrix(seq, labels) {
 		if (!labels) return (d.terms.length ? "⟨" + showCNF(d) + "⟩" : ",".repeat(d.fin + 1)) + e.value;
 		// an entry on an infinite row that hangs from the same column as the entry before is 1 + that column's entry
 		// there, so it is left out unless it is the top
-		const skip = e => e.label.terms.length && e != c.at(-1) && e.leg == c[c.indexOf(e) - 1].leg;
+		// an entry on an infinite row is left out when the next entry hangs from the same column: a run of entries with
+		// one leg column is written by its last entry, which fixes where the run ends
+		const skip = e => e.label.terms.length && e != c.at(-1) && e.leg == c[c.indexOf(e) + 1].leg;
 		if (skip(e)) return "";
 		return "," + (d.terms.length || d.fin || skip(c[k - 1]) ? showCNF(e.label) + ":" : "") + e.value;
 	}).join("") : "0") + ")").join("");
