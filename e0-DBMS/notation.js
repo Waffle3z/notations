@@ -3,7 +3,7 @@
 // Mountain. A term is a sequence starting with 1. Each column is a stack of cells, bottom first, on a ground cell.
 // Every cell above the bottom has a leg (a cell in an earlier column) and holds its value minus the leg's value. A
 // column grows until its top is 1: to place the next cell, walk from the current cell to its leg and climb that column
-// no higher than the current row, repeating until the value is smaller. That cell is the new leg.
+// no higher than the row of the cell just left, repeating until the value is smaller. That cell is the new leg.
 //
 // Rows are ordinals below ε₀, written as in hypcos's ε₀-Y: a row is a primitive sequence with 1 as its smallest entry
 // ([] = 0, [1] = 1, [1,1] = 2, [1,2] = ω, [1,2,3] = ω^ω, ...). The row of a new cell comes from the rows along its
@@ -14,7 +14,8 @@
 // whose chain of same-row parents reaches the root column at or under the root ascend: they keep their row. The cells
 // above an ascending cell are stretched: a cell at row s goes to ref + (-m + s), m being the ascending cell's row and
 // ref a reference row in the previous copy's last column. The copied column is regrown with the mountain rule, taking
-// legs from the copied leg columns, and moves on to the next source cell once it reaches that cell's stretched row.
+// legs from the copied leg columns, and moves on to the next source cell once it reaches that cell's stretched row (its
+// own row if that cell ascends).
 // Values are then filled in from the top (1) down: each cell is the cell above plus that cell's leg.
 //
 // Limit rows. The rows the copies climb towards are the cut top's row and the root's rows (the bounds). When a bound
@@ -139,7 +140,21 @@ const stack = cells => {
 	cells.forEach((c, k) => { c.down = cells[k - 1]; c.up = cells[k + 1]; });
 	return cells;
 };
-const legChain = (leg, c) => { const rows = [c.row]; for (let p = leg; p; p = p.leg) rows.unshift(p.row); return rows; };
+// does row r extend row p: r = p + (more terms)
+const extendsRow = (r, p) => p.length > 0 && r.length > p.length && r[p.length] == 1 && !compareRows(r.slice(0, p.length), p);
+// The rows along the leg chain, ending with the cell's own row. Side steps are left out: a row that only extends the row
+// before it, when the cell's row does not extend it too. With them, ω·3, ω·3+1, ω·4 would look like a growing difference
+// and lead to ω^ω instead of ω^2.
+function legChain(leg, c) {
+	const rows = [c.row];
+	for (let p = leg; p; p = p.leg) rows.unshift(p.row);
+	const out = [];
+	for (const r of rows) {
+		const sideStep = out.length && extendsRow(r, out.at(-1)) && compareRows(r, c.row) && !extendsRow(c.row, r);
+		if (!sideStep) out.push(r);
+	}
+	return out;
+}
 const grow = (c, leg) => ({x: c.x, row: rowAbove(legChain(leg, c)), leg});
 
 function build(seq) {
@@ -149,8 +164,9 @@ function build(seq) {
 		for (let c = col[1]; c.value > 1; c = col.at(-1)) {
 			let p = c;
 			do {
+				const from = p.row;
 				p = p.leg;
-				while (p.up && compareRows(p.up.row, c.row) <= 0) p = p.up;
+				while (p.up && compareRows(p.up.row, from) <= 0) p = p.up;
 			} while (!(p.value < c.value));
 			col.push({...grow(c, p), value: c.value - p.value});
 		}
@@ -208,10 +224,14 @@ function expand(seq, n) {
 			const legColumn = c => M[c.leg.x < z ? c.leg.x : c.leg.x + i * w];
 			for (const m of M[z + dx].filter(ascends)) {
 				let cur = {x: X, row: m.row, leg: m.leg && (m.leg.x < z ? m.leg : below(legColumn(m), m.row))};
-				col.push(cur);
+				// the climb from the ascending cell below may already have a cell on this row
+				if (col.length && compareRows(col.at(-1).row, m.row) >= 0) cur = col.at(-1);
+				else col.push(cur);
 				const b = ref.findLastIndex(r => compareRows(r.row, m.row) >= 0), t0 = ref[b].row;
-				for (let c = m; !(c.value <= 1) && !ascends(c.up); c = c.up) {
-					const t = (climbers[b] && climbers[b](c.up.row, t0, m.row)) || stretch(t0, m.row, c.up.row);
+				for (let c = m, last = false; !(c.value <= 1) && !last; c = c.up) { // a ground cell has no value
+					// the next ascending cell keeps its row, and the column grows up to it
+					last = ascends(c.up);
+					const t = last ? c.up.row : (climbers[b] && climbers[b](c.up.row, t0, m.row)) || stretch(t0, m.row, c.up.row);
 					let leg = atOrBelow(legColumn(c.up), cur.row);
 					while (compareRows(cur.row, t) < 0) {
 						// the column only climbs, so its leg only moves up the leg column
