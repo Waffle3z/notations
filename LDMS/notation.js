@@ -2,55 +2,54 @@
 
 const {arrayCompare} = Util;
 
-function toPointerMatrix(a) {
-	let pointerMatrix = [];
+// Each entry has a parent. In row 0 it is the nearest column to the left with a smaller entry. In row j > 0 it is
+// the nearest column along the parents in row j-1 with a smaller entry in row j (a missing entry counts as 0).
+// A column with no parent in row 0, such as (0), has no parents.
+function parents(a) {
+	const P = [];
 	for (let i = 0; i < a.length; i++) {
-		pointerMatrix[i] = [];
-		for (let j = 0; j < a[i].length; j++) {
-			pointerMatrix[i][j] = {distance: 0, delta: 0}
-		}
-		let parentIndex = a.findLastIndex((v, j) => j < i && v[0] < a[i][0]);
-		if (parentIndex != -1) {
-			pointerMatrix[i][0] = {distance: i - parentIndex, delta: a[i][0] - a[parentIndex][0]}
-		}
-	}
-	for (let i = 0; i < a.length; i++) {
-		if (pointerMatrix[i][0].delta == 0) continue;
+		P[i] = a[i].map(() => -1);
+		let p = i - 1;
+		while (p >= 0 && a[p][0] >= a[i][0]) p--;
+		if (p < 0) continue;
+		P[i][0] = p;
 		for (let j = 1; j < a[i].length; j++) {
-			let parentIndex = i;
-			while (true) {
-				if ((a[parentIndex][j] || 0) < a[i][j]) {
-					break;
-				} else {
-					parentIndex -= pointerMatrix[parentIndex][j-1].distance;
-				}
-			}
-			pointerMatrix[i][j].distance = i - parentIndex;
-			pointerMatrix[i][j].delta = a[i][j] - (a[parentIndex][j] || 0);
+			let q = i;
+			while ((a[q][j] || 0) >= a[i][j]) q = P[q][j-1];
+			P[i][j] = q;
 		}
 	}
-	return pointerMatrix;
+	return P;
 }
 
-function toMatrix(pm) {
-	let matrix = [];
-	for (let i = 0; i < pm.length; i++) {
-		matrix[i] = [];
-		for (let j = 0; j < pm[i].length; j++) {
-			matrix[i][j] = pm.delta == 0 ? 0 : (matrix[i-pm[i][j].distance][j] || 0) + pm[i][j].delta;
-		}
-	}
-	return matrix;
+// The matrix as entries {parent, diff}, where diff is the entry minus its parent's entry in the same row.
+function toPointers(a) {
+	const P = parents(a);
+	return a.map((column, i) => column.map((v, j) => {
+		const parent = P[i][j];
+		return {parent, diff: parent < 0 ? 0 : v - (a[parent][j] || 0)};
+	}));
 }
 
-function deepcopy(pm) {
-	return pm.map(v => {
-		let a = v.map(x => {
-			return {distance: x.distance, delta: x.delta};
-		});
-		if (v.ascending) a.ascending = true;
-		return a;
+// Back to values: each entry is its parent's entry in the same row plus its difference.
+function toValues(pm) {
+	const a = [];
+	pm.forEach((column, i) => {
+		a[i] = column.map(({parent, diff}, j) => diff == 0 ? 0 : (a[parent]?.[j] || 0) + diff);
 	});
+	return a;
+}
+
+// Copy i of the columns after the root, appended to out. Parents at or after the root move with the copy, so the
+// copy hangs from the previous copy's last column. Ascending columns gain i * ascend rows directly above the root's
+// rows (height many), each 1 more than the column's parent in that row.
+function appendCopy(out, pm, root, i, ascending, ascend, height) {
+	const width = pm.length - 1 - root;
+	for (let k = root + 1; k < pm.length; k++) {
+		const column = pm[k].map(({parent, diff}) => ({parent: parent >= root ? parent + i * width : parent, diff}));
+		if (ascending.has(k)) column.splice(height, 0, ...Array(i * ascend).fill({parent: column[height].parent, diff: 1}));
+		out.push(column);
+	}
 }
 
 class notation {
@@ -71,57 +70,32 @@ class notation {
 		return [[0], [n + 1]];
 	}
 
-	static expand(matrix, n) {
-		let pm = toPointerMatrix(matrix);
-		let rootIndex = pm.length - 1 - pm.at(-1).at(-1).distance;
-		if (n == 0) return toMatrix(pm.slice(0, rootIndex - 1));
-		let out = deepcopy(pm);
-		let tail = out.slice(rootIndex + 1);
-		
-		let cutNode = tail.at(-1);
-		let rootNode = out[rootIndex];
-		let lastColumnIndex = cutNode.length - 1;
-		let lastColumn = cutNode[lastColumnIndex];
-		let lastColumnDistance = lastColumn.distance;
-		let getTermLength = (x) => x.length - (x[0].distance == 0 ? 1 : 0); // (0) has length 0
-		let ascend = lastColumnIndex >= getTermLength(rootNode) ? lastColumn.delta - 1 : 0;
-		if (ascend == 0) {
-			cutNode.pop();
-			for (let i = lastColumnIndex; i < rootNode.length; i++) {
-				cutNode[i] = {distance: rootNode[i].distance + lastColumnDistance, delta: rootNode[i].delta};
-			}
+	static expand(a, n) {
+		const pm = toPointers(a);
+		const last = a.length - 1, top = a[last].length - 1;
+		const cut = pm[last], root = cut[top].parent, rootColumn = pm[root], diff = cut[top].diff;
+		if (n == 0) return a.slice(0, root - 1);
+		// rows of a column, not counting the 0 of a column without parents
+		const rows = column => column.length - (column[0].parent < 0 ? 1 : 0);
+		const ascending = new Set();
+		if (top < rows(rootColumn) || diff == 1) {
+			// The cut column takes the root's entries from its top row up. The copies do not ascend.
+			cut.splice(top, Infinity, ...rootColumn.slice(top));
 		} else {
-			lastColumn.delta--;
-			rootNode.ascending = true;
-			cutNode.ascending = true;
-			// descendants of an ascended term that have an extra column also ascend
-			for (let i = rootIndex; i < out.length; i++) {
-				let parentIndex = i - out[i].at(-1).distance;
-				let canAscend = getTermLength(out[i]) > getTermLength(notation.weaklyAscending ? out[parentIndex] : rootNode);
-				if (canAscend && out[parentIndex].ascending) out[i].ascending = true;
+			// The top entry goes down by 1. The root, the cut column, and each column whose parent in its top row ascends
+			// and that has more rows than the root (than that parent, if weakly ascending) gain one row per copy.
+			cut[top] = {parent: root, diff: diff - 1};
+			ascending.add(root).add(last);
+			for (let i = root + 1; i < last; i++) {
+				const parent = pm[i].at(-1).parent;
+				const reference = notation.weaklyAscending ? pm[parent] : rootColumn;
+				if (ascending.has(parent) && rows(pm[i]) > rows(reference)) ascending.add(i);
 			}
 		}
-		let parentColumn = pm[rootIndex][lastColumnIndex];
-		if (parentColumn && lastColumn.delta == parentColumn.delta) lastColumn.distance = parentColumn.distance;
-		if (cutNode.length > 1 && lastColumn.delta == 0) cutNode.pop();
-		tail = deepcopy(tail);
-		cutNode = tail.at(-1);
-		for (let i = 1; i < n; i++) {
-			let copy = deepcopy(tail);
-			for (let j = 0; j < copy.length; j++) {
-				if (copy[j].ascending) {
-					for (let k = 0; k < i; k++) {
-						copy[j].unshift({distance: copy[j][0].distance, delta: 1});
-					}
-				}
-				for (let v of copy[j]) {
-					if (v.distance > j+1) v.distance += lastColumnDistance * i;
-				}
-			}
-			out.push(...copy);
-		}
-		out.pop(); // remove last copy of the cut node in case it's a successor
-		return toMatrix(out);
+		const out = pm.slice();
+		for (let i = 1; i < n; i++) appendCopy(out, pm, root, i, ascending, 1, rows(rootColumn));
+		out.pop(); // the last copy of the cut column
+		return toValues(out);
 	}
 
 	static isSuccessor(matrix) {

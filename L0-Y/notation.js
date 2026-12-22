@@ -89,11 +89,10 @@ class notation {
 		for (let i = 1; i < n; i++) {
 			for (let j = 0; j < tail.length; j++) {
 				const term = [...tail[j]];
-				if (ascendingSet.has(j + rootIndex)) {
-					const parent = out[rootIndex + 1 + j - term.at(-1)];
-					const lengthDelta = getTermLength(term) - getTermLength(parent);
-					const ascendCount = i * extra;
-					term.splice(-lengthDelta, 0, ...Array(ascendCount).fill(term[0]));
+				if (ascendingSet.has(rootIndex + 1 + j)) {
+					// the new columns go directly after the root's columns, each with the parent of the entry there
+					const height = getTermLength(rootNode);
+					term.splice(height, 0, ...Array(i * extra).fill(term[height]));
 				}
 				for (let k = 0; k < term.length; k++) {
 					if (term[k] > j+1) term[k] += lastColumn * i;
