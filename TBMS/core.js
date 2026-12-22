@@ -49,13 +49,18 @@
 // Variants: option onCopies(out, copies, step) is called after a BMS step has written its copies, and
 // may rewrite them in place. out is the new term; copies lists {c, j, at}: out[at] is copy c of
 // column j; step is {r, P, kd, val, par, asc, d}: the bad root, the row pieces P, the piece kd of row
-// δ, piece values and parents, which entries ascend, and the differences d to the bad root.
+// δ, piece values and parents, which entries ascend, and the differences d to the bad root. Option
+// onNest(ζ, {m, j, L1}) may rewrite the copy ζ that a collapse nests in a run length (ζ is the term from
+// column j, raised to level L1). Both hooks also get ctx: the value of the run that the run length being
+// expanded sits in (0 for the whole term). Option outward: a recursive run length whose own collapse has a level
+// above the value of the run it belongs to hands that collapse to the enclosing term (its reference points
+// outside the length); TBMS leaves it off.
 //
 // Display names: show(m, {names}) asks names.whole(a, opts) for a whole run length or entry and
 // names.term(t, opts) for each additive term; unnamed run lengths below ε₀ are written in Cantor
 // normal form, others as matrices. {matrices: true} writes every length as a matrix.
 
-function makeTBMS({onCopies} = {}) {
+function makeTBMS({onCopies, onNest, outward = false} = {}) {
 	const isNum = x => typeof x === "number";
 
 	// ---------- ordinals ----------
@@ -128,13 +133,25 @@ function makeTBMS({onCopies} = {}) {
 	// last entry: with a parent, BMS expansion ("bms"); parentless with a limit value ("entry");
 	// parentless with a successor value L, a diagonalizer of level L ("base")
 	function slot(a) {
-		const C = a.at(-1), l = C.at(-1)[1];
-		const kl = cof(l);
+		const C = a.at(-1), [v, l] = C.at(-1);
+		let kl = cof(l);
+		// option outward: a recursive run length whose own collapse has a level above the run's value has
+		// nothing at that depth inside it, so the collapse belongs to the enclosing term
+		if (outward && kl == "w" && !isNum(l) && !l[0].length) {
+			const p = pending(l);
+			if (p != null && lt(v, p)) kl = {L: p};
+		}
 		if (kl == "w" || isLevel(kl)) return {kind: "length", x: l, k: kl};
 		const {root, kd, val, L} = analyse(a);
 		if (root >= 0) return {kind: "bms"};
 		const x = val[L][kd], kx = cof(x);
 		return kx == "s" ? {kind: "base", x} : {kind: "entry", x, k: kx};
+	}
+	// the level of the collapse a recursive term would do itself, or null
+	function pending(a) {
+		if (a.at(-1).length == 0) return null;
+		const sl = slot(a);
+		return sl.kind == "length" && isLevel(sl.k) && lt(level(a), sl.k.L) ? sl.k.L : null;
 	}
 	function setSlot(a, sl, y) {
 		const C = a.at(-1), [v, l] = C.at(-1);
@@ -191,21 +208,26 @@ function makeTBMS({onCopies} = {}) {
 	const colHeight = c => c.reduce((h, [, l]) => addOrd(h, l), 0);
 
 	// ---------- expansion ----------
-	function expand(m, n) {
+	// ctx: the value of the run a nested run length sits in (0 at the top); hooks get it, TBMS ignores it
+	function expand(m, n, ctx = 0) {
 		const C = m.at(-1);
 		if (!C) return [];
 		if (C.length == 0) return m.slice(0, -1);
 		const sl = slot(m);
-		if (sl.kind == "bms") return bmsStep(m, n);
+		if (sl.kind == "bms") return bmsStep(m, n, ctx);
 		if (sl.kind == "base" || isLevel(sl.k) && cmpOrd(sl.k.L, level(m)) <= 0)
 			throw new Error("FS indexed by ordinals, not n: " + show(m));
-		if (sl.k == "w") return setSlot(m, sl, norm(expand(sl.x, n)));
+		if (sl.k == "w") { const v = m.at(-1).at(-1)[0]; return setSlot(m, sl, norm(expand(sl.x, n, lt(ctx, v) ? v : ctx))); }
 		// collapse, as ψ_μ(α) with cof α = Ω_L in Buchholz's ψ: ζ ranges over level L-1 and the
 		// next ζ is the term from the last column's nearest row-0 ancestor of level <= L-1
 		// (the whole term for L = 1, (1^...) in (0)(1^(2))), raised to level L-1
 		const L = sl.k.L, L1 = predOrd(L), j = levelAncestor(m, L1);
 		let t = setSlot(m, sl, fsAt(sl.x, cmpOrd(L, 1) == 0 ? 0 : [[[L1, 1]]]));
-		for (let i = 0; i < n; i++) t = setSlot(m, sl, fsAt(sl.x, relevel(t.slice(j), L1)));
+		for (let i = 0; i < n; i++) {
+			let zeta = relevel(t.slice(j), L1);
+			if (onNest) zeta = onNest(zeta, {m, j, L1, ctx});
+			t = setSlot(m, sl, fsAt(sl.x, zeta));
+		}
 		return t;
 	}
 
@@ -308,7 +330,7 @@ function makeTBMS({onCopies} = {}) {
 		return {L, P, len, kd, val, par, root: par[kd][L]};
 	}
 
-	function bmsStep(m, n) {
+	function bmsStep(m, n, ctx = 0) {
 		const {L, P, len, kd, val, par, root: r} = analyse(m);
 		if (r < 0) throw new Error("no bad root: " + show(m));
 		if (n == 0) return m.slice(0, r);
@@ -327,7 +349,7 @@ function makeTBMS({onCopies} = {}) {
 					? addOrd(addOrd(val[r][k], times(d[k], c)), subOrd(val[r][k], v)) : v, len[k]])));
 				copies.push({c, j, at: out.length - 1});
 			}
-		if (onCopies) onCopies(out, copies, {r, P, kd, val, par, asc, d});
+		if (onCopies) onCopies(out, copies, {r, P, kd, val, par, asc, d, ctx});
 		return out;
 	}
 
