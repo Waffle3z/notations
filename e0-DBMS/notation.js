@@ -66,6 +66,8 @@ function difference(a, b) {
 // The row of a new cell, from the rows along its leg chain (bottom first, ending with the cell's own row). The chain
 // is read as a mountain whose level-n entries are differences of level-(n-1) entries; the new row keeps the cell's row
 // up to the block where the first level whose last entry equals its parent's differs, then adds the level number.
+// The parent of an entry is the greatest earlier one that is not larger, the nearest if several are equal. The nearest
+// one not larger would be wrong: ω·3, ω·3+1, ω·4 has the steps ω, 1, ω, and must lead to ω^2, not jump to ω^ω.
 function rowAbove(chain) {
 	const memoD = new Map(), memoL = new Map();
 	const D = (n, x) => {
@@ -82,11 +84,9 @@ function rowAbove(chain) {
 		if (n <= 1) return x - 1;
 		const key = n + "," + x;
 		if (!memoL.has(key)) {
-			let y = x, found = -1;
-			while (y >= 0) {
-				y = L(n - 1, y);
-				if (compareRows(D(n, y).s, D(n, x).s) <= 0) { found = y; break; }
-			}
+			let found = -1;
+			for (let y = L(n - 1, x); y >= 0; y = L(n - 1, y))
+				if (compareRows(D(n, y).s, D(n, x).s) <= 0 && (found < 0 || compareRows(D(n, y).s, D(n, found).s) > 0)) found = y;
 			memoL.set(key, found);
 		}
 		return memoL.get(key);
@@ -140,20 +140,11 @@ const stack = cells => {
 	cells.forEach((c, k) => { c.down = cells[k - 1]; c.up = cells[k + 1]; });
 	return cells;
 };
-// does row r extend row p: r = p + (more terms)
-const extendsRow = (r, p) => p.length > 0 && r.length > p.length && r[p.length] == 1 && !compareRows(r.slice(0, p.length), p);
-// The rows along the leg chain, ending with the cell's own row. Side steps are left out: a row that only extends the row
-// before it, when the cell's row does not extend it too. With them, ω·3, ω·3+1, ω·4 would look like a growing difference
-// and lead to ω^ω instead of ω^2.
+// the rows along the leg chain, ending with the cell's own row
 function legChain(leg, c) {
 	const rows = [c.row];
 	for (let p = leg; p; p = p.leg) rows.unshift(p.row);
-	const out = [];
-	for (const r of rows) {
-		const sideStep = out.length && extendsRow(r, out.at(-1)) && compareRows(r, c.row) && !extendsRow(c.row, r);
-		if (!sideStep) out.push(r);
-	}
-	return out;
+	return rows;
 }
 const grow = (c, leg) => ({x: c.x, row: rowAbove(legChain(leg, c)), leg});
 
@@ -187,7 +178,8 @@ function expand(seq, n) {
 	// Limit rows. A bound row λ is a primitive sequence G B (last), and its fundamental sequence is G B, G B B, ....
 	// When B starts above 1 (λ = α + ω^β with β a limit), a row on the way up to λ is G B^k (rest), k ≥ 1, and rows
 	// below G B have k = 0. The stretch ref + (-m + s) is then counted in steps of that sequence: s goes to
-	// G B^(k(ref) + k(s) - k(m)) (rest of s). A cell on the same step as m keeps the plain stretch.
+	// G B^(k(ref) + k(s) - base) (rest of s). The base is k(m) or, if larger, the highest step already used on the leg
+	// chain of the root column's cell at row m; cells and references at or below it keep the plain stretch.
 	const climbers = bounds.map(lam => {
 		const lastV = lam.at(-1);
 		let p = lam.length - 2;
@@ -204,11 +196,16 @@ function expand(seq, n) {
 			if (compareRows(s.slice(k), B) >= 0) return null;
 			return {k: (k - G.length) / B.length, rest: s.slice(k)};
 		};
+		const alpha = lam.slice(0, G.lastIndexOf(1));
 		return (s, ref, m) => {
 			const a = step(s), r = step(ref), b = step(m);
-			if (!a || !r || !b || a.k <= b.k) return null;
+			if (!a || !r || !b) return null;
+			let base = b.k;
+			for (let p = M[z].find(c => !compareRows(c.row, m)); p && p.leg; p = p.leg)
+				if (compareRows(p.row, p.leg.row)) base = Math.max(base, step(alpha.concat(1, difference(p.row, p.leg.row).s))?.k ?? 0);
+			if (a.k <= base || r.k <= base) return null;
 			const out = G.slice();
-			for (let j = r.k + a.k - b.k; j > 0; j--) out.push(...B);
+			for (let j = r.k + a.k - base; j > 0; j--) out.push(...B);
 			return out.concat(a.rest);
 		};
 	});
