@@ -32,13 +32,18 @@
 // value L, the term's FS α[ζ] is indexed by terms ζ of level L-1. One BMS copy of ζ replaces the
 // last column: ζ's first column becomes that column without row δ, and entries attached to it
 // rise by the difference below δ. So Ω[ξ] = ξ, (Ω·2)[ξ] = Ω+ξ, Ω²[(0)(1^X)] = (1)(2,1^X), and
-// (2)[ζ] = ζ. A term of level below L whose last run has such a length λ collapses, as ψ_μ(α)
-// with cof α = Ω_L in Buchholz's ψ: T[0] = T{λ := λ[s]} (s = 0, or the column (L-1)), and
-// T[n+1] = T{λ := λ[ζ_n]} where ζ_n is T[n] from the last column's nearest row-0 ancestor of
-// level <= L-1, raised to level L-1 (bocf.js climbs and shifts the same way; (2^X) is the level-2
-// analogue of (1^X)). (0)(1^(1,1)) gives (0)(1^(1)(2,1^(1)(2,1^...))), (0)(1^(2)) gives
-// (0)(1^(1^(1^...))), (0)(1^(2,2)) gives (0)(1^(2,1^(2,1^...))), (0)(1^(3)) gives
-// (0)(1^(2^(2^...))); (0)(1^(2^(3))) has the same sequence and is not standard.
+// (2)[ζ] = ζ.
+// Collapse, as in Buchholz's ψ, where Ω_L belongs to the nearest ψ_μ around it with μ < L. A column
+// (a,b,...) is a ψ_b at depth a. So a last run length λ of cofinality level L is collapsed by the last
+// column or its nearest row-0 ancestor whose row-1 entry b is below L. If a term has no such column, its
+// level passes on to the column in whose run length the term stands. T[0] = T{λ := λ[s]} (s = 0, or the
+// column (L-1)), and T[n+1] = T{λ := λ[ζ_n]} where ζ_n is T[n] from the collapsing column on, as a term
+// of its own (row 0 lowered until the column stands at depth b) and raised to level L-1 (bocf.js climbs
+// and shifts the same way; (2^X) is the level-2 analogue of (1^X)).
+// (0)(1^(1,1)) gives (0)(1^(1)(2,1^(1)(2,1^...))), (0)(1^(2)) gives (0)(1^(1^(1^...))),
+// (0)(1^(2,2)) gives (0)(1^(2,1^(2,1^...))), (0)(1^(3)) gives (0)(1^(2^(2^...))); (0)(1^(2^(3))) has the
+// same sequence and is not standard. As ψ(Ω+ψ(Ω)) nests only the inner ψ, (0)(1^(1))(1)(2,1^(1)) gives
+// (0)(1^(1))(1)(2,1^(0)(1^(0)(1^...))) and (0)(1^(1)(0)(1^(1))) gives (0)(1^(1)(0)(1^(0)(1^...))).
 //
 // Entries may be ordinals, written as matrices: ((0)(1)) is the column with entry ω, ((1)) the
 // column with entry Ω. Ascension and re-levelling use ordinal arithmetic as bocf.js does,
@@ -52,15 +57,17 @@
 // δ, piece values and parents, which entries ascend, and the differences d to the bad root. Option
 // onNest(ζ, {m, j, L1}) may rewrite the copy ζ that a collapse nests in a run length (ζ is the term from
 // column j, raised to level L1). Both hooks also get ctx: the value of the run that the run length being
-// expanded sits in (0 for the whole term). Option outward: a recursive run length whose own collapse has a level
-// above the value of the run it belongs to hands that collapse to the enclosing term (its reference points
-// outside the length); TBMS leaves it off.
+// expanded sits in (0 for the whole term). Option depthLevels: a level L belongs to the nearest column at depth
+// (row-0 entry) below L, if the term's first column is, and the copy keeps its depth; for variants whose copies
+// move their levels along.
+// Option outward: a recursive run length whose own collapse has a level above the value of the run it
+// belongs to hands that collapse to the enclosing term (its reference points outside the length); TBMS leaves it off.
 //
 // Display names: show(m, {names}) asks names.whole(a, opts) for a whole run length or entry and
 // names.term(t, opts) for each additive term; unnamed run lengths below ε₀ are written in Cantor
 // normal form, others as matrices. {matrices: true} writes every length as a matrix.
 
-function makeTBMS({onCopies, onNest, outward = false} = {}) {
+function makeTBMS({onCopies, onNest, outward = false, depthLevels = false} = {}) {
 	const isNum = x => typeof x === "number";
 
 	// ---------- ordinals ----------
@@ -81,6 +88,7 @@ function makeTBMS({onCopies, onNest, outward = false} = {}) {
 
 	// additive terms: a new term starts at each column without a row-0 parent
 	const row0 = c => c.length ? c[0][0] : 0;
+	const row1 = c => !c.length ? 0 : lt(1, c[0][1]) ? c[0][0] : c.length > 1 ? c[1][0] : 0;
 	function terms(m) {
 		const ts = [];
 		let low = null;
@@ -127,7 +135,19 @@ function makeTBMS({onCopies, onNest, outward = false} = {}) {
 		if (sl.kind == "bms") return "w";
 		if (sl.kind == "base") return {L: sl.x};
 		if (sl.k == "w") return "w";
-		return cmpOrd(sl.k.L, level(a)) <= 0 ? sl.k : "w";
+		return collapser(a, sl) < 0 ? sl.k : "w";
+	}
+	// the column that collapses the level in the slot of the last column, or -1 if the level passes out of
+	// the term: the nearest one of index (row-1 entry) below L, from the last column on for a run length,
+	// from its row-0 parent on for an entry
+	function collapser(m, sl) {
+		const parent = j => { let i = j - 1; while (i >= 0 && !lt(row0(m[i]), row0(m[j]))) i--; return i; };
+		const index = depthLevels ? row0 : row1;
+		let j = m.length - 1;
+		if (depthLevels && !lt(level(m), sl.k.L)) return -1;
+		if (sl.kind == "entry" && !depthLevels) j = parent(j);
+		while (j >= 0 && !lt(index(m[j]), sl.k.L)) j = parent(j);
+		return j;
 	}
 	// where a limit term's FS acts: the last run's length if that is a limit ("length"), else the
 	// last entry: with a parent, BMS expansion ("bms"); parentless with a limit value ("entry");
@@ -151,7 +171,7 @@ function makeTBMS({onCopies, onNest, outward = false} = {}) {
 	function pending(a) {
 		if (a.at(-1).length == 0) return null;
 		const sl = slot(a);
-		return sl.kind == "length" && isLevel(sl.k) && lt(level(a), sl.k.L) ? sl.k.L : null;
+		return sl.kind == "length" && isLevel(sl.k) && collapser(a, sl) >= 0 ? sl.k.L : null;
 	}
 	function setSlot(a, sl, y) {
 		const C = a.at(-1), [v, l] = C.at(-1);
@@ -215,20 +235,32 @@ function makeTBMS({onCopies, onNest, outward = false} = {}) {
 		if (C.length == 0) return m.slice(0, -1);
 		const sl = slot(m);
 		if (sl.kind == "bms") return bmsStep(m, n, ctx);
-		if (sl.kind == "base" || isLevel(sl.k) && cmpOrd(sl.k.L, level(m)) <= 0)
+		const j = isLevel(sl.k) ? collapser(m, sl) : -1;
+		if (sl.kind == "base" || isLevel(sl.k) && j < 0)
 			throw new Error("FS indexed by ordinals, not n: " + show(m));
 		if (sl.k == "w") { const v = m.at(-1).at(-1)[0]; return setSlot(m, sl, norm(expand(sl.x, n, lt(ctx, v) ? v : ctx))); }
 		// collapse, as ψ_μ(α) with cof α = Ω_L in Buchholz's ψ: ζ ranges over level L-1 and the
-		// next ζ is the term from the last column's nearest row-0 ancestor of level <= L-1
-		// (the whole term for L = 1, (1^...) in (0)(1^(2))), raised to level L-1
-		const L = sl.k.L, L1 = predOrd(L), j = levelAncestor(m, L1);
+		// next ζ is the term from the collapsing column on (the whole term in (0)(1^(1)), (1^...) in
+		// (0)(1^(2))), raised to level L-1
+		const L = sl.k.L, L1 = predOrd(L);
 		let t = setSlot(m, sl, fsAt(sl.x, cmpOrd(L, 1) == 0 ? 0 : [[[L1, 1]]]));
 		for (let i = 0; i < n; i++) {
-			let zeta = relevel(t.slice(j), L1);
+			let zeta = relevel(depthLevels ? t.slice(j) : own(t.slice(j)), L1);
 			if (onNest) zeta = onNest(zeta, {m, j, L1, ctx});
 			t = setSlot(m, sl, fsAt(sl.x, zeta));
 		}
 		return t;
+	}
+
+	// the columns y from a collapsing column on as a term of its own: row 0 is lowered until the first
+	// column stands at the depth of its index, so (2,1^X) is the term (1^X) and (1)(2,1^X) is (0)(1^X)
+	function own(y) {
+		const a = row0(y[0]), b = row1(y[0]);
+		if (cmpOrd(a, b) == 0) return y;
+		return y.map(c => {
+			const [v, l] = c[0] ?? [0, 0];
+			return normCol([[addOrd(b, subOrd(a, v)), 1], ...(c.length ? [[v, subOrd(1, l)], ...c.slice(1)] : [])]);
+		});
 	}
 
 	// raise a nested copy to level v, as bocf.js shifts the bad part: (1^X) at level 2 is (2^X)
@@ -238,17 +270,6 @@ function makeTBMS({onCopies, onNest, outward = false} = {}) {
 		const sh = subOrd(r0, v);
 		const up = a => isZero(a) ? a : lt(a, r0) ? addOrd(a, sh) : addOrd(v, subOrd(r0, a));
 		return norm(y.map(c => normCol(c.map(([a, l]) => [up(a), l]))));
-	}
-
-	// the last column or its nearest row-0 ancestor with row-0 entry <= v
-	function levelAncestor(m, v) {
-		let j = m.length - 1;
-		while (j > 0 && lt(v, row0(m[j]))) {
-			let i = j - 1;
-			while (i > 0 && !lt(row0(m[i]), row0(m[j]))) i--;
-			j = i;
-		}
-		return j;
 	}
 
 	// α[ζ] for α of cofinality level L and ζ of level L-1. At a diagonalizer entry (parentless,
@@ -521,5 +542,5 @@ function makeTBMS({onCopies, onNest, outward = false} = {}) {
 
 	return {isNum, isZero, norm, toMat, row0, lt, cmpOrd, addOrd, subOrd, predOrd, times, terms, level, cof, slot,
 		cmpCol, cmpMat, normCol, colHeight, pieces, colValues, parents, analyse, expand, bmsStep, fsAt, relevel,
-		levelAncestor, isSuccessor, ordInfo, ordName, showCol, show, brace, parse, limitTerm};
+		collapser, isSuccessor, ordInfo, ordName, showCol, show, brace, parse, limitTerm};
 }
