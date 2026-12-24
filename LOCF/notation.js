@@ -1,51 +1,67 @@
-// LOCF: TrialPurpleCube's "Definition of LOCF" (the idea is Eryx Jayakari's), corrected and extended; the definition
-// and its implementation are in ordinals/locf.js.
-// requires: ordinals/tocf.js ordinals/locf.js
+// LOCF, in a form whose terms are the three-row Bashicu matrices below (0,0,0)(1,1,1)(2,2,2). The definition and the
+// conversion are in ordinals/locf.js.
+//
+// requires: ordinals/locf.js
+
+const digit = x => x < 36 ? x.toString(36).toUpperCase() : `(${x})`;
 
 class notation {
 	static title = "LOCF";
-	static lessOrEqual(a, b) {
-		return LOCF.le(a, b);
-	}
-
-	// 1, ψ(L), ψ(L_L), ψ(L_L_L), ...: Ω[[n]]
-	static expandLimit(n) {
-		return LOCF.fs2(LOCF.OM, n);
-	}
-
-	static expand(a, n) {
-		return a.length ? LOCF.fs2(a, n) : a;
-	}
-
-	static isSuccessor(a) {
-		return !a.length || LOCF.isSucc(a);
-	}
-
-	static toString(a) {
-		return LOCF.show(a, LOCF.CANON);
-	}
-
-	static fromString(s) {
-		return LOCF.parse(s);
-	}
-
 	static om = true;
 	static psi = true;
-	static d = true;
+	static plus = true;
 	static omx = true;
+	static eps = true;
 	static coef = true;
 	static cnf = true;
+	static telescope = false;
+	static aliases = true;
+	static compress = true;
 
 	static parameters = [
 		{type: "checkbox", id: "om", label: "Ω = ψ_L(0)"},
 		{type: "checkbox", id: "psi", label: "ψ(x) = ψ_Ω(x)"},
-		{type: "checkbox", id: "d", label: "d = Ω_{L+1}"},
+		{type: "checkbox", id: "plus", label: "L⁺ = Ω_{L+1}"},
 		{type: "checkbox", id: "omx", label: "Ω₂ = ψ_L(1), below fixed points"},
+		{type: "checkbox", id: "eps", label: "ε₀ = ψ(Ω), below fixed points"},
 		{type: "checkbox", id: "coef", visibleIf: () => !notation.cnf, label: "Coefficients (L+L = L·2)"},
 		{type: "checkbox", id: "cnf", label: "Cantor normal form (L^L)"},
+		{type: "checkbox", id: "telescope", label: "Telescoping (ψ(L) as ψ(ψ_L(L)))"},
+		{type: "checkbox", id: "aliases", label: "Show BMS"},
+		{type: "checkbox", id: "compress", visibleIf: () => notation.aliases, label: "Compressed BMS"},
 	]
 
+	static lessOrEqual(a, b) {
+		return LOCF.compare(a, b) <= 0;
+	}
+
+	// 1, ψ(ψ_L(0)), ψ(ψ_L(ψ_{L₂}(0))), ψ(ψ_L(ψ_{L₂}(ψ_{L₃}(0)))), ...
+	static expandLimit(n) {
+		return LOCF.limit(n);
+	}
+
+	static expand(x, n) {
+		return LOCF.expand(x, n);
+	}
+
+	static isSuccessor(x) {
+		return LOCF.isSuccessor(x);
+	}
+
+	static toString(x) {
+		return LOCF.text(x);
+	}
+
+	static fromString(str) {
+		return LOCF.parse(str);
+	}
+
 	static convertToNotation(value) {
-		return LOCF.show(LOCF.parse(value), {om: notation.om, psi: notation.psi, d: notation.d, omx: notation.omx, coef: notation.coef, cnf: notation.cnf});
+		const x = LOCF.parse(value), term = LOCF.show(x, notation);
+		if (!notation.aliases || !x.length) return term;
+		if (value.length > 1000) return term + " = …"; // the matrix of a very long term takes too long to find
+		// compressed, a column is written without its trailing zeros
+		const compress = c => c.slice(0, c.findLastIndex(x => x) + 1 || 1).map(digit).join(""), matrix = LOCF.toBMS(x);
+		return term + " = " + (notation.compress ? matrix.map(compress).join(" ") : matrix.map(c => `(${c.join(",")})`).join(""));
 	}
 };
